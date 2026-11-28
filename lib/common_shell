@@ -904,6 +904,16 @@ opmu() { op --model 'muse-spark-1.3-contributor' "$@"; }
 opgl() { op --model 'gpt-6-luna' "$@"; }
 opr() { op --resume "$@"; }
 
+# agy agent CLI: ag = skip permissions, x = --effort xhigh,
+# c/n = gemini-4-carbon / gemini-4-neon. Carbon tops out at high (no xhigh
+# effort exists for it), so agcx uses carbon-high rather than failing.
+alias ag='agy --dangerously-skip-permissions'
+alias agx='agy --dangerously-skip-permissions --effort xhigh'
+alias agc='agy --dangerously-skip-permissions --model gemini-4-carbon'
+alias agcx='agy --dangerously-skip-permissions --model gemini-4-carbon-high'
+alias agn='agy --dangerously-skip-permissions --model gemini-4-neon'
+alias agnx='agy --dangerously-skip-permissions --model gemini-4-neon --effort xhigh'
+
 # Cursor / Devin agent shortcuts
 alias crsa='cursor agent --trust --yolo --print '
 alias dvn='devin --permission-mode dangerous'
