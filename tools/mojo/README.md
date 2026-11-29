@@ -18,6 +18,7 @@ RTX 5090).
 | `mojogpu` | kernel vs copies, occupancy, PTX intensity | nsys / ncu / PTX |
 | `mojoffi` | are my `@export`s callable, and did they link? | source audit + `nm -D` + codegen |
 | `mojoparity` | does the kernel agree with its reference, and where not? | ULP / NaN / row-concentration diff |
+| `mojoaudit` | unified static hotspot scan + interleaved A/B bench + k-fold DD filter | `mojoanalyzer` + interleaved timing + SHA-256 parity |
 
 ```bash
 mojoflame ./mybin                       # hot leaves + flame tree

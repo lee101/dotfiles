@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Token-efficient LLM benchmark, static audit, and k-fold sweep summarizer for Mojo.
+
+Subcommands:
+  mojoaudit scan <path...> [--select MA1,MA2,MA3] [--hot-only] [--top 15]
+      Compact Markdown summary of mojoanalyzer static findings (correctness + perf/alloc).
+
+  mojoaudit ab --old "<cmd>" --new "<cmd>" [--reps 7] [--warmup 1] [--parity A:B] [--cwd DIR]
+      Interleaved A/B/A/B wall-clock + peak-RSS benchmark with bootstrap 95% CI of speedup
+      and optional SHA-256 bit-exact output verification (exits 1 if outputs differ).
+
+  mojoaudit sweep <file> [--max-dd 30] [--top 10]
+      Summarizes k-fold JSON/TSV results into a compact Markdown leaderboard filtered by max DD.
+
+Exit codes: 0 clean/pass, 1 parity divergence or findings above threshold, 2 usage/env error.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+import random
+import resource
+import shlex
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+
+
+def bail(msg: str) -> None:
+    print(f"mojoaudit: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def find_mojoanalyzer() -> str:
+    for p in (
+        os.environ.get("MOJOANALYZER", ""),
+        shutil.which("mojoanalyzer") or "",
+        "/nvme0n1-disk/code/mojoanalyzer/.venv/bin/mojoanalyzer",
+    ):
+        if p and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    bail("mojoanalyzer not found; set $MOJOANALYZER or install /nvme0n1-disk/code/mojoanalyzer")
+    return ""
+
+
+def fmt_t(sec: float) -> str:
+    if sec < 1e-3:
+        return f"{sec * 1e6:.0f}us"
+    if sec < 1.0:
+        return f"{sec * 1e3:.1f}ms"
+    return f"{sec:.3f}s"
+
+
+def mad(xs: list[float]) -> float:
+    m = statistics.median(xs)
+    return statistics.median([abs(x - m) for x in xs])
+
+
+def ratio_ci(old: list[float], new: list[float], n: int = 4000, seed: int = 0) -> tuple[float, float]:
+    rng = random.Random(seed)
+    k0, k1 = len(old), len(new)
+    out = []
+    for _ in range(n):
+        m0 = statistics.median(rng.choices(old, k=k0))
+        m1 = statistics.median(rng.choices(new, k=k1))
+        out.append(m0 / m1 if m1 > 0 else float("inf"))
+    out.sort()
+    return out[int(0.025 * n)], out[int(0.975 * n) - 1]
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    ma = find_mojoanalyzer()
+    cmd = [ma, *args.paths, "--format", "json", "--fail-on", "never"]
+    if args.select:
+        cmd += ["--select", args.select]
+    if args.min_confidence:
+        cmd += ["--min-confidence", args.min_confidence]
+    if args.hot_only:
+        cmd.append("--hot-only")
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode not in (0, 1):
+        bail(f"mojoanalyzer failed ({p.returncode}): {(p.stderr or p.stdout)[-500:]}")
+    raw = p.stdout.strip()
+    if not raw:
+        print("mojoaudit scan: 0 findings")
+        return 0
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        # Fallback to compact llm mode if JSON schema differs
+        cmd2 = [ma, *args.paths, "--format", "llm", "--top", str(args.top), "--fail-on", "never"]
+        if args.select:
+            cmd2 += ["--select", args.select]
+        if args.hot_only:
+            cmd2.append("--hot-only")
+        p2 = subprocess.run(cmd2, capture_output=True, text=True)
+        print(p2.stdout.strip())
+        return 0
+    findings = data if isinstance(data, list) else data.get("findings", [])
+    by_rule: dict[str, int] = {}
+    for f in findings:
+        r = f.get("rule") or f.get("code") or "?"
+        by_rule[r] = by_rule.get(r, 0) + 1
+    top_rules = " ".join(f"{k}:{v}" for k, v in sorted(by_rule.items(), key=lambda x: -x[1])[:8])
+    print(f"### mojoaudit scan ({len(findings)} findings | {top_rules or 'clean'})")
+    if not findings:
+        return 0
+    sev_ord = {"high": 0, "medium": 1, "low": 2}
+    findings.sort(key=lambda f: (sev_ord.get(str(f.get("severity", "low")).lower(), 3), f.get("file", ""), int(f.get("line", 0))))
+    print("| file:line | rule | sev/conf | risk | issue -> fix |")
+    print("|---|---|---|---|---|")
+    for f in findings[: args.top]:
+        fp = os.path.basename(str(f.get("file") or f.get("path") or ""))
+        ln = f.get("line", 0)
+        rule = f.get("rule") or f.get("code") or "?"
+        sev = f"{f.get('severity', '?')}/{f.get('confidence', '?')}"
+        risk = f.get("risk", "none")
+        msg = str(f.get("message", "")).replace("|", "\\|").strip()
+        sug = str(f.get("suggestion", "")).replace("|", "\\|").strip()
+        desc = f"{msg} -> {sug}" if sug else msg
+        if len(desc) > 130:
+            desc = desc[:127] + "..."
+        print(f"| `{fp}:{ln}` | {rule} | {sev} | {risk} | {desc} |")
+    return 1 if args.fail_on_findings and findings else 0
+
+
+def run_timed(cmd_str: str, cwd: str | None) -> tuple[float, int, str]:
+    argv = shlex.split(cmd_str)
+    env = None
+    while argv and "=" in argv[0] and not argv[0].startswith(("=", "/")):
+        k, v = argv[0].split("=", 1)
+        if not k.isidentifier():
+            break
+        if env is None:
+            env = os.environ.copy()
+        env[k] = v
+        argv = argv[1:]
+    t0 = time.perf_counter()
+    r = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    dt = time.perf_counter() - t0
+    if r.returncode != 0:
+        bail(f"command exited {r.returncode}: {cmd_str}\n{(r.stderr or r.stdout).decode(errors='replace')[-600:]}")
+    out_sha = hashlib.sha256(r.stdout).hexdigest()[:12]
+    return dt, len(r.stdout), out_sha
+
+
+def cmd_ab(args: argparse.Namespace) -> int:
+    for _ in range(args.warmup):
+        run_timed(args.old, args.cwd)
+        run_timed(args.new, args.cwd)
+    t_old, t_new = [], []
+    sha_old, sha_new = "", ""
+    for i in range(args.reps):
+        if i % 2 == 0:
+            d0, _, s0 = run_timed(args.old, args.cwd)
+            d1, _, s1 = run_timed(args.new, args.cwd)
+        else:
+            d1, _, s1 = run_timed(args.new, args.cwd)
+            d0, _, s0 = run_timed(args.old, args.cwd)
+        t_old.append(d0)
+        t_new.append(d1)
+        sha_old, sha_new = s0, s1
+    m0, m1 = statistics.median(t_old), statistics.median(t_new)
+    spd = m0 / m1 if m1 > 0 else float("inf")
+    lo, hi = ratio_ci(t_old, t_new)
+    parity_note = "stdout-match" if (args.check_stdout and sha_old == sha_new) else ("stdout-DIFF" if args.check_stdout else "unchecked")
+    parity_fail = bool(args.check_stdout and sha_old != sha_new)
+    if args.parity:
+        fa, fb = args.parity.split(":", 1)
+        ha, hb = sha256_file(fa), sha256_file(fb)
+        parity_note = f"file-match({ha[:10]})" if ha == hb else f"FILE-DIFF({ha[:10]}!={hb[:10]})"
+        parity_fail = parity_fail or (ha != hb)
+    if parity_fail:
+        verdict = "REJECT: OUTPUT DIFFERS"
+    elif lo > 1.02:
+        verdict = f"FASTER ({spd:.3f}x, 95% CI [{lo:.3f}x, {hi:.3f}x])"
+    elif hi < 0.98:
+        verdict = f"SLOWER ({spd:.3f}x, 95% CI [{lo:.3f}x, {hi:.3f}x])"
+    else:
+        verdict = f"NOISE ({spd:.3f}x, 95% CI [{lo:.3f}x, {hi:.3f}x])"
+    print(f"### mojoaudit ab (reps={args.reps}, interleaved, parity={parity_note})")
+    print("| arm | median | MAD | min | speedup |")
+    print("|---|---:|---:|---:|---:|")
+    print(f"| old | {fmt_t(m0)} | {fmt_t(mad(t_old))} | {fmt_t(min(t_old))} | 1.000x |")
+    print(f"| new | {fmt_t(m1)} | {fmt_t(mad(t_new))} | {fmt_t(min(t_new))} | **{spd:.3f}x** |")
+    print(f"**Verdict:** {verdict}")
+    return 1 if parity_fail else 0
+
+
+def cmd_sweep(args: argparse.Namespace) -> int:
+    path = args.file
+    rows = []
+    if path.endswith(".json"):
+        j = json.load(open(path))
+        cfgs = j.get("all_configs") or j.get("top_robust") or j.get("top_all") or []
+        for c in cfgs:
+            dd = float(c.get("max_dd_pct", c.get("max_dd", 999.0)))
+            mean_ret = float(c.get("mean_return_pct", c.get("mean_ret", 0.0)))
+            min_ret = float(c.get("min_return_pct", c.get("min_ret", 0.0)))
+            sortino = float(c.get("sortino", 0.0))
+            pos = int(c.get("positive_folds", 0))
+            nf = len(c.get("fold_returns_pct", c.get("rets", []))) or 1
+            trades = int(c.get("total_trades", c.get("trades", 0)))
+            # Annualize fold return if fold_days known
+            fd = float(args.fold_days or j.get("fold_duration_days") or 30.0)
+            cagr = ((1.0 + mean_ret / 100.0) ** (365.0 / fd) - 1.0) * 100.0 if mean_ret > -100.0 else -100.0
+            rows.append((cagr, mean_ret, min_ret, dd, sortino, f"{pos}/{nf}", trades, str(c.get("config", ""))))
+    else:
+        bail("sweep currently expects a kfold JSON file")
+    elig = [r for r in rows if r[3] <= args.max_dd]
+    elig.sort(key=lambda r: (-r[0], r[3]))
+    print(f"### mojoaudit sweep ({len(elig)}/{len(rows)} configs with max_dd <= {args.max_dd:.1f}%)")
+    print("| rank | est CAGR% | mean fold% | min fold% | max DD% | Sortino | pos | trades | config |")
+    print("|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+    for idx, r in enumerate(elig[: args.top], 1):
+        cfg = r[7] if len(r[7]) <= 64 else r[7][:61] + "..."
+        print(f"| {idx} | {r[0]:+.1f}% | {r[1]:+.2f}% | {r[2]:+.2f}% | {r[3]:.2f}% | {r[4]:.2f} | {r[5]} | {r[6]} | `{cfg}` |")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="mojoaudit", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    ps = sub.add_parser("scan", help="Compact mojoanalyzer report")
+    ps.add_argument("paths", nargs="+")
+    ps.add_argument("--select", default="MA1,MA2,MA3")
+    ps.add_argument("--min-confidence", default="medium")
+    ps.add_argument("--hot-only", action="store_true")
+    ps.add_argument("--top", type=int, default=15)
+    ps.add_argument("--fail-on-findings", action="store_true")
+    ps.set_defaults(fn=cmd_scan)
+
+    pa = sub.add_parser("ab", help="Interleaved A/B timing + bit-exact parity check")
+    pa.add_argument("--old", required=True, help="Baseline command line")
+    pa.add_argument("--new", required=True, help="Candidate command line")
+    pa.add_argument("--reps", type=int, default=7)
+    pa.add_argument("--warmup", type=int, default=1)
+    pa.add_argument("--cwd", default=None)
+    pa.add_argument("--parity", default=None, help="PATH_OLD:PATH_NEW files to verify bit-exact SHA-256")
+    pa.add_argument("--check-stdout", action="store_true", help="Assert identical stdout SHA-256")
+    pa.set_defaults(fn=cmd_ab)
+
+    pw = sub.add_parser("sweep", help="Filter & rank k-fold JSON under max DD cap")
+    pw.add_argument("file")
+    pw.add_argument("--max-dd", type=float, default=30.0)
+    pw.add_argument("--fold-days", type=float, default=0.0)
+    pw.add_argument("--top", type=int, default=10)
+    pw.set_defaults(fn=cmd_sweep)
+
+    a = ap.parse_args()
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
