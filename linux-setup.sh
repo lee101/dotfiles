@@ -149,6 +149,11 @@ if ! have nvim || ! nvim --version | head -1 | grep -qE 'v0\.(1[1-9]|[2-9][0-9])
         && sudo ln -sf "/opt/nvim-linux-$na/bin/nvim" /usr/local/bin/nvim && ok "neovim $(nvim --version | head -1)" || warn "neovim"
 else ok "neovim present: $(nvim --version | head -1)"; fi
 
+# nvim-treesitter (main branch) compiles parsers with the tree-sitter CLI
+if ! have tree-sitter && have npm; then
+    npm i -g --prefix "$HOME/.local" tree-sitter-cli >/dev/null 2>&1 && ok "tree-sitter-cli" || warn "tree-sitter-cli"
+fi
+
 # ── Languages ────────────────────────────────────────────────────────
 step "Languages"
 # Go: latest stable
