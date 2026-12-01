@@ -104,6 +104,7 @@ brew "go"
 brew "rustup"
 brew "zig"
 brew "pixi"            # mojo/conda envs
+brew "onnxruntime"     # local STT/TTS models (dictatorflow)
 brew "rbenv"
 brew "ruby-build"
 brew "openjdk"

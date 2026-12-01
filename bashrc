@@ -247,3 +247,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 
 export PATH="$HOME/.okc/bin:$PATH"  # okc
+
+
+# Added by Antigravity CLI installer
+export PATH="/Users/nicole/.local/bin:$PATH"

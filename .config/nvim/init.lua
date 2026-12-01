@@ -269,7 +269,7 @@ require("lazy").setup({
       end
     },
     {
-      "phaazon/hop.nvim", -- Easy motion
+      "smoka7/hop.nvim", -- Easy motion (maintained fork of phaazon/hop.nvim)
       config = function()
         require("hop").setup()
         vim.keymap.set("n", "<leader>j", ":HopLine<CR>", { silent = true })
@@ -329,13 +329,12 @@ require("lazy").setup({
         })
         
         -- Basic lspconfig setup without mason-lspconfig auto-setup
-        local lspconfig = require("lspconfig")
-        local cmp_nvim_lsp = require("cmp_nvim_lsp")
+                local cmp_nvim_lsp = require("cmp_nvim_lsp")
         local capabilities = cmp_nvim_lsp.default_capabilities()
         
         -- Manual server setup - only if executables exist
         if vim.fn.executable('lua-language-server') == 1 then
-          lspconfig.lua_ls.setup({
+          vim.lsp.config("lua_ls", {
           capabilities = capabilities,
             settings = {
               Lua = {
@@ -344,10 +343,12 @@ require("lazy").setup({
               }
             }
           })
+          vim.lsp.enable("lua_ls")
         end
         
         if vim.fn.executable('pyright') == 1 then
-          lspconfig.pyright.setup({ capabilities = capabilities })
+          vim.lsp.config("pyright", { capabilities = capabilities })
+          vim.lsp.enable("pyright")
         end
         
         -- LSP keymaps
@@ -597,54 +598,28 @@ require("lazy").setup({
     },
     {
       "nvim-treesitter/nvim-treesitter",
-      build = function()
-        -- Cross-platform TSUpdate
-        if is_windows then
-          vim.cmd('TSUpdate')
-        else
-          require("nvim-treesitter.install").update({ with_sync = true })
-        end
-      end,
+      lazy = false,
+      branch = "main",
+      build = ":TSUpdate",
       config = function()
-        local status_ok, configs = pcall(require, "nvim-treesitter.configs")
-        if not status_ok then
-          vim.notify("Failed to load nvim-treesitter.configs", vim.log.levels.ERROR)
+        local ok, ts = pcall(require, "nvim-treesitter")
+        if not ok then
+          vim.notify("Failed to load nvim-treesitter", vim.log.levels.ERROR)
           return
         end
-        
-        configs.setup({
-          ensure_installed = { "lua", "vim", "vimdoc", "javascript", "python", "bash", "query" },
-          sync_install = false,
-          auto_install = false,
-          highlight = { 
-            enable = true,
-            additional_vim_regex_highlighting = false,
-            disable = function(lang, buf)
-              local max_filesize = 100 * 1024 -- 100 KB
-              local ok, stats = pcall(vim.loop.fs_stat, vim.api.nvim_buf_get_name(buf))
-              if ok and stats and stats.size > max_filesize then
-                return true
-              end
-              -- Disable for very large buffers to prevent out-of-range errors
-              local lines = vim.api.nvim_buf_line_count(buf)
-              if lines > 10000 then
-                return true
-              end
-            end,
-          },
-          indent = { 
-            enable = true,
-            disable = { "python" } -- Python indentation can be problematic
-          },
-          incremental_selection = {
-            enable = true,
-            keymaps = {
-              init_selection = "gnn",
-              node_incremental = "grn",
-              scope_incremental = "grc",
-              node_decremental = "grm",
-            },
-          },
+        ts.setup({})
+        pcall(ts.install, { "lua", "vim", "vimdoc", "javascript", "python", "bash", "query" })
+        vim.api.nvim_create_autocmd("FileType", {
+          callback = function(args)
+            local buf = args.buf
+            local stats = vim.uv.fs_stat(vim.api.nvim_buf_get_name(buf))
+            if (stats and stats.size > 100 * 1024) or vim.api.nvim_buf_line_count(buf) > 10000 then
+              return
+            end
+            if pcall(vim.treesitter.start, buf) and args.match ~= "python" then
+              vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+            end
+          end,
         })
       end
     },
@@ -958,6 +933,7 @@ require("lazy").setup({
     {
       dir = "/nvme0n1-disk/code/text-generator-nvim",
       name = "text-generator-nvim",
+      cond = vim.fn.isdirectory("/nvme0n1-disk/code/text-generator-nvim") == 1, -- local-only plugin
       event = "InsertEnter",
       config = function()
         require("text-generator").setup({

@@ -1,5 +1,5 @@
-model = "gpt-6.1-sol"
-model_reasoning_effort = "low"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
 service_tier = "default"
 
 [default]
@@ -102,6 +102,9 @@ trust_level = "trusted"
 trust_level = "trusted"
 
 [projects."/vfast/data/code/bitbankkucoin"]
+trust_level = "trusted"
+
+[projects."/Users/nicole/code/codex-infinity"]
 trust_level = "trusted"
 
 [sandbox_workspace_write]

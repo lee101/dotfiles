@@ -1413,7 +1413,26 @@ cld() {
     local claude_bin="$HOME/.local/bin/claude"
     [ -x "$claude_bin" ] || claude_bin="$(type -P claude 2>/dev/null || true)"
     [ -x "$claude_bin" ] || { echo "Claude Code is not installed." >&2; return 1; }
+    _cld_trust_cwd
     ANTHROPIC_API_KEY="" "$claude_bin" --dangerously-skip-permissions "$@"
+}
+
+# Mark the current directory as trusted in ~/.claude.json so the trust prompt never appears.
+_cld_trust_cwd() {
+    local cfg="$HOME/.claude.json" dir tmp
+    dir="$(pwd -P)"
+    command -v jq >/dev/null 2>&1 || return 0
+    if [ -f "$cfg" ]; then
+        [ "$(jq -r --arg d "$dir" '.projects[$d].hasTrustDialogAccepted // false' "$cfg" 2>/dev/null)" = "true" ] && return 0
+    else
+        echo '{}' > "$cfg"
+    fi
+    tmp="$(mktemp "$cfg.XXXXXX")" || return 0
+    if jq --arg d "$dir" '.projects[$d].hasTrustDialogAccepted = true' "$cfg" > "$tmp" 2>/dev/null; then
+        mv "$tmp" "$cfg"
+    else
+        rm -f "$tmp"
+    fi
 }
 
 _cldu_epoch_fmt() {
