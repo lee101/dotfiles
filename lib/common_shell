@@ -1772,7 +1772,7 @@ unalias nvm node npm npx 2>/dev/null
 _nv=
 [ -r "$NVM_DIR/alias/default" ] && read -r _nv < "$NVM_DIR/alias/default" 2>/dev/null
 case "$_nv" in v[0-9]*) _nv="$NVM_DIR/versions/node/$_nv" ;; *) _nv= ;; esac
-[ -n "$_nv" ] && [ -d "$_nv/bin" ] || for _nv in "$NVM_DIR"/versions/node/v*; do :; done
+[ -n "$_nv" ] && [ -d "$_nv/bin" ] || _nv=$(ls -d "$NVM_DIR"/versions/node/v* 2>/dev/null | tail -1)
 [ -d "$_nv/bin" ] && case ":$PATH:" in *":$_nv/bin:"*) ;; *) PATH="$_nv/bin:$PATH" ;; esac
 unset _nv
 _lazy_load_nvm() {
