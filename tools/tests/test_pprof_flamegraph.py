@@ -31,3 +31,14 @@ def test_render_svg_contains_frames_and_sample_total():
 	assert svg.startswith("<svg")
 	assert "leaf.one" in svg
 	assert "Total sampled CPU: 0.030s" in svg
+
+
+def load_tests(loader, tests, pattern):
+    """Let plain-function tests run under bare unittest (no pytest on a fresh box)."""
+    import unittest
+
+    suite = unittest.TestSuite()
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            suite.addTest(unittest.FunctionTestCase(fn))
+    return suite

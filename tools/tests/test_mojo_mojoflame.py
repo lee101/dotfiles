@@ -60,6 +60,9 @@ def load(name: str):
     return mod
 
 
+TRUE_BIN = next(p for p in ("/bin/true", "/usr/bin/true") if __import__("os").path.exists(p))
+
+
 class MissingSamplerTest(mojo_toolkit.ToolTestCase):
     """The tool's own dependency checks, on a PATH that provably lacks them."""
 
@@ -73,7 +76,7 @@ class MissingSamplerTest(mojo_toolkit.ToolTestCase):
     def test_no_sampler_exits_fast_and_explains(self) -> None:
         """No gdb and no perf: exit non-zero, name the missing dependency, hang
         is not an acceptable outcome (the caller's timeout is the backstop)."""
-        r = self.run_tool("--samples", "2", "--timeout", "10", "/bin/true",
+        r = self.run_tool("--samples", "2", "--timeout", "10", TRUE_BIN,
                           env=self._empty_path(), timeout=60)
         self.assertNotEqual(r.rc, 0, r.text)
         self.assertNotIn("Traceback", r.text)
@@ -83,12 +86,12 @@ class MissingSamplerTest(mojo_toolkit.ToolTestCase):
         """mojoflame's gdb path must name gdb, not a generic 'command failed'."""
         if have("gdb"):
             self.skipTest("gdb is installed; this asserts the no-gdb branch")
-        r = self.run_tool("--samples", "2", "--timeout", "10", "/bin/true",
+        r = self.run_tool("--samples", "2", "--timeout", "10", TRUE_BIN,
                           env=self._empty_path(), timeout=60)
         self.assertIn("gdb not found", r.text)
 
     def test_perf_backend_without_perf(self) -> None:
-        r = self.run_tool("--backend", "perf", "/bin/true",
+        r = self.run_tool("--backend", "perf", TRUE_BIN,
                           env=self._empty_path(), timeout=60)
         self.assertEqual(r.rc, 2, r.text)
         self.assertIn("perf not found", r.text)
@@ -121,7 +124,7 @@ class ArgvValidationTest(mojo_toolkit.ToolTestCase):
         self.assertIn("no process with pid", r.text)
 
     def test_bad_backend_choice(self) -> None:
-        r = self.run_tool("--backend", "nonsense", "/bin/true")
+        r = self.run_tool("--backend", "nonsense", TRUE_BIN)
         self.assertNotEqual(r.rc, 0)
         self.assertNotIn("Traceback", r.text)
 

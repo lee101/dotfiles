@@ -182,12 +182,16 @@ def check_symbols(sopath, exports):
         bail(f"no such library: {sopath} — build it first "
                  "(`mojo build --emit shared-lib ... -o {sopath}`)".replace("{sopath}", sopath))
     try:
-        nm = subprocess.run(["nm", "-D", "--defined-only", sopath], capture_output=True, text=True)
+        # GNU nm reads the dynamic table; Mach-O has none, and prefixes C symbols with `_`
+        nm_args = ["-gU"] if sys.platform == "darwin" else ["-D", "--defined-only"]
+        nm = subprocess.run(["nm", *nm_args, sopath], capture_output=True, text=True)
     except FileNotFoundError:
         bail("nm not found (binutils)")
     if nm.returncode:
         bail(f"nm could not read {sopath}:\n" + (nm.stderr or nm.stdout)[-1000:])
     have = {ln.split()[-1] for ln in nm.stdout.splitlines() if ln.strip()}
+    if sys.platform == "darwin":
+        have |= {h[1:] for h in have if h.startswith("_")}
     return [(e["symbol"], e["symbol"] in have) for e in exports]
 
 

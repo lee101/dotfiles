@@ -508,8 +508,9 @@ class MojogpuEnvironmentTest(ToolTestCase):
         r = self.run_tool("some-binary", env=self.no_cuda())
         self.assertEqual(r.rc, 2, r.text)
         self.assertNotIn("Traceback", r.text)
-        self.assertIn("no such command: some-binary", r.err)
-        if not ncu_resolvable():
+        if ncu_resolvable():
+            self.assertIn("no such command: some-binary", r.err)
+        else:
             self.assertIn("nsys not found", r.err,
                           "with no CUDA toolkit, the tooling check comes first")
 

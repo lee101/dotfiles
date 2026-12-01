@@ -85,6 +85,7 @@ def disasm(binary):
     return r.stdout
 
 
+MACHO = sys.platform == "darwin"
 TYPE_DIR = re.compile(r'^\s*\.type\s+(?:"(.+)"|([\w.$@]+)),@function')
 
 
@@ -106,6 +107,8 @@ def split_funcs(text, from_objdump):
                 if name:
                     funcs[name] = cur
                 name, cur = shorten_sym(m.group(1)), []
+                if MACHO and name.startswith("_"):    # Mach-O prefixes every C symbol
+                    name = name[1:]
                 continue
         else:
             t = TYPE_DIR.match(line)
@@ -127,7 +130,8 @@ def split_funcs(text, from_objdump):
 
 
 LOOP_LABEL = re.compile(r"^\s*([.\w$@][\w.$@]*):")
-JMP = re.compile(r"^\s*j\w+\s+([.\w$@][\w.$@]*)")
+# x86 `jne tgt`, arm64 `b.ne tgt` / `b tgt` / `cbnz x1, tgt` / `tbnz w0, #3, tgt`
+JMP = re.compile(r"^\s*(?:j\w+|b\.\w+|b|cbn?z|tbn?z)\s+(?:[^,\s]+,\s*)*([.\w$@][\w.$@]*)")
 # objdump interleaves `addr:\tmnemonic` and writes branch targets as `1185 <sum+0x45>`;
 # both have to be peeled off before the label/jump patterns can see anything.
 OBJDUMP_ADDR = re.compile(r"^\s*[0-9a-f]+:\s*")
@@ -160,7 +164,7 @@ def find_loops(lines):
         if not m:
             continue
         tgt = m.group(1)
-        j = pos.get(tgt, addr.get(tgt))
+        j = pos.get(tgt, addr.get(tgt, addr.get(tgt[2:] if tgt.startswith("0x") else tgt)))
         if j is not None and j < i:
             loops.append((tgt, stripped[j:i + 1], i - j))
     loops.sort(key=lambda x: x[2])            # innermost (smallest span) first

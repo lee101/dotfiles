@@ -8,6 +8,7 @@
  *
  * Build: gcc -shared -fPIC -O2 -o mojomem_shim.so mojomem_shim.c -ldl
  * Use:   MOJOMEM_OUT=/tmp/x.tsv LD_PRELOAD=./mojomem_shim.so ./mybin
+ *        (macOS: build with -undefined dynamic_lookup, run with DYLD_INSERT_LIBRARIES)
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -60,14 +61,18 @@ static int skip_frames = 1;   /* just our own hook frame */
 static int depth_want = 8;
 static int inited, in_hook;
 
+#ifndef __APPLE__
 static void *(*real_alloc)(size_t, size_t);
 static void (*real_free)(void *);
+#endif
 
 static void init(void) {
     if (inited) return;
     inited = 1;
+#ifndef __APPLE__
     real_alloc = dlsym(RTLD_NEXT, "KGEN_CompilerRT_AlignedAlloc");
     real_free = dlsym(RTLD_NEXT, "KGEN_CompilerRT_AlignedFree");
+#endif
     const char *d = getenv("MOJOMEM_DEPTH");
     if (d) depth_want = atoi(d);
     if (depth_want > MAXDEPTH) depth_want = MAXDEPTH;
@@ -83,9 +88,38 @@ static uint64_t hash_stack(void **st, int n) {
     return h ? h : 1;
 }
 
+#ifdef __APPLE__
+/* macOS has no LD_PRELOAD/RTLD_NEXT interposition: dyld swaps the symbol via an
+ * __interpose table, and our own references to the original name stay unswapped. */
+extern void *KGEN_CompilerRT_AlignedAlloc(size_t, size_t) __attribute__((weak_import));
+extern void KGEN_CompilerRT_AlignedFree(void *) __attribute__((weak_import));
+static void *mm_alloc(size_t align, size_t size);
+static void mm_free(void *p);
+#define MM_ALLOC mm_alloc
+#define MM_FREE mm_free
+#define REAL_ALLOC_FN KGEN_CompilerRT_AlignedAlloc
+#define REAL_FREE_FN KGEN_CompilerRT_AlignedFree
+__attribute__((used)) static struct { const void *r, *o; } mm_interpose[]
+    __attribute__((section("__DATA,__interpose"))) = {
+    { (const void *)mm_alloc, (const void *)KGEN_CompilerRT_AlignedAlloc },
+    { (const void *)mm_free,  (const void *)KGEN_CompilerRT_AlignedFree },
+};
+#else
+#define MM_ALLOC KGEN_CompilerRT_AlignedAlloc
+#define MM_FREE KGEN_CompilerRT_AlignedFree
+#endif
+
+#ifdef __APPLE__
+static void *mm_alloc(size_t align, size_t size) {
+#else
 void *KGEN_CompilerRT_AlignedAlloc(size_t align, size_t size) {
+#endif
     init();
+#ifdef __APPLE__
+    void *p = REAL_ALLOC_FN(align, size);
+#else
     void *p = real_alloc ? real_alloc(align, size) : aligned_alloc(align, size);
+#endif
     if (in_hook) return p;                    /* backtrace() itself may allocate */
     in_hook = 1;
 
@@ -117,7 +151,11 @@ void *KGEN_CompilerRT_AlignedAlloc(size_t align, size_t size) {
     return p;
 }
 
+#ifdef __APPLE__
+static void mm_free(void *p) {
+#else
 void KGEN_CompilerRT_AlignedFree(void *p) {
+#endif
     init();
     if (p) {
         size_t size = 0;
@@ -130,7 +168,11 @@ void KGEN_CompilerRT_AlignedFree(void *p) {
         }
         pthread_mutex_unlock(&lk);
     }
+#ifdef __APPLE__
+    REAL_FREE_FN(p);
+#else
     if (real_free) real_free(p); else free(p);
+#endif
 }
 
 __attribute__((destructor)) static void dump(void) {

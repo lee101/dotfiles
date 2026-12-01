@@ -58,7 +58,8 @@ def build_shim(cachedir):
     cc = shutil.which("gcc") or shutil.which("clang")
     if not cc:
         bail("need gcc or clang to build the allocation shim")
-    r = subprocess.run([cc, "-shared", "-fPIC", "-O2", "-g", "-o", so, SHIM_C, "-ldl"],
+    extra = ["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else ["-ldl"]
+    r = subprocess.run([cc, "-shared", "-fPIC", "-O2", "-g", "-o", so, SHIM_C, *extra],
                        capture_output=True, text=True)
     if r.returncode:
         bail("shim build failed:\n" + r.stderr[-2000:])
@@ -248,7 +249,9 @@ def run_mojo(argv, top, depth, stacks):
     so = build_shim(cache)
     with tempfile.TemporaryDirectory() as td:
         out = os.path.join(td, "mm.tsv")
-        env = dict(os.environ, LD_PRELOAD=so, MOJOMEM_OUT=out, MOJOMEM_DEPTH=str(depth))
+        preload = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+        env = dict(os.environ, MOJOMEM_OUT=out, MOJOMEM_DEPTH=str(depth))
+        env[preload] = so
         r = subprocess.run(argv, env=env, stdout=subprocess.DEVNULL)
         if not os.path.exists(out):
             bail(f"shim wrote no output (exit {r.returncode}) — "

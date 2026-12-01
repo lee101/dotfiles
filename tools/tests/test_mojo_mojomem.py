@@ -27,6 +27,9 @@ import mojo_toolkit  # noqa: E402  (module access, not `from ... import ToolTest
 from mojo_toolkit import SHIM_C, have, write  # noqa: E402
 
 
+DARWIN = sys.platform == "darwin"
+EXTRA_LINK = ["-undefined", "dynamic_lookup"] if DARWIN else ["-ldl"]
+PRELOAD_VAR = "DYLD_INSERT_LIBRARIES" if DARWIN else "LD_PRELOAD"
 CC = next((c for c in ("gcc", "clang") if have(c)), "")
 
 # A stand-in for libKGENCompilerRTShared.so: the two symbols mojomem interposes.
@@ -109,7 +112,7 @@ class ShimBuildTest(ShimTestCase):
         """The .c file in the repo must build with the flags build_shim() uses."""
         so = self.tmp / "mojomem_shim.so"
         r = subprocess.run(
-            [CC, "-shared", "-fPIC", "-O2", "-g", "-o", str(so), str(SHIM_C), "-ldl"],
+            [CC, "-shared", "-fPIC", "-O2", "-g", "-o", str(so), str(SHIM_C), *EXTRA_LINK],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(so.is_file())
@@ -248,7 +251,7 @@ class ShimOutputFormatTest(unittest.TestCase):
             out = os.path.join(td, "mm.tsv")
             so = os.path.join(td, "shim.so")
             c = subprocess.run([CC, "-shared", "-fPIC", "-O2", "-g", "-o", so,
-                                str(SHIM_C), "-ldl"], capture_output=True, text=True)
+                                str(SHIM_C), *EXTRA_LINK], capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
             prog = os.path.join(td, "p")
             main_c = os.path.join(td, "m.c")
@@ -268,7 +271,8 @@ class ShimOutputFormatTest(unittest.TestCase):
                 [CC, "-O0", "-g", "-o", prog, main_c, os.path.join(td, "rt.so"),
                  f"-Wl,-rpath,{td}"], capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stderr)
-            env = dict(os.environ, LD_PRELOAD=so, MOJOMEM_OUT=out)
+            env = dict(os.environ, MOJOMEM_OUT=out)
+            env[PRELOAD_VAR] = so
             subprocess.run([prog], env=env, check=True)
             with open(out) as f:
                 rows = [ln.rstrip("\n").split("\t") for ln in f]
