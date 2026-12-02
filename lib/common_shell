@@ -475,6 +475,42 @@ alias gpuf='SKIP_TESTS=1 git push -u origin $(git branch --show-current) --no-ve
 alias gsu_branch='git push -u origin $(git branch --show-current)'
 alias gsuf='SKIP_TESTS=1 git push -u origin $(git branch --show-current) --no-verify'
 
+# GitHub CLI (gh)
+alias grc='gh repo clone'
+alias grn='gh repo create'
+alias grnp='gh repo create --private --source=. --remote=origin --push'
+alias grnpub='gh repo create --public --source=. --remote=origin --push'
+alias grf='gh repo fork --clone'
+alias grw='gh repo view --web'
+alias grvw='gh repo view'
+alias grls='gh repo list'
+alias grsy='gh repo sync'
+alias grdel='gh repo delete'
+
+alias ghb='gh browse'
+alias ghst='gh status'
+
+alias ghpc='gh pr create'
+alias ghpcf='gh pr create --fill'
+alias ghpl='gh pr list'
+alias ghpv='gh pr view'
+alias ghpw='gh pr view --web'
+alias ghpco='gh pr checkout'
+alias ghpm='gh pr merge'
+alias ghps='gh pr status'
+alias ghpd='gh pr diff'
+alias ghpck='gh pr checks'
+
+alias ghic='gh issue create'
+alias ghil='gh issue list'
+alias ghiv='gh issue view'
+alias ghiw='gh issue view --web'
+
+alias ghrl='gh run list'
+alias ghrv='gh run view'
+alias ghrw='gh run watch'
+alias ghrr='gh run rerun'
+
 alias jst='jj status'
 alias jdf='jj diff'
 alias jdfs='jj diff --stat'
