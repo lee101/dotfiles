@@ -941,14 +941,19 @@ opgl() { op --model 'gpt-6-luna' "$@"; }
 opr() { op --resume "$@"; }
 
 # agy agent CLI: ag = skip permissions, x = --effort xhigh,
-# c/n = gemini-4-carbon / gemini-4-neon. Carbon tops out at high (no xhigh
-# effort exists for it), so agcx uses carbon-high rather than failing.
+# c/n/h = gemini-4-carbon / gemini-4-neon / gemini-helium. Carbon tops out at
+# high (no xhigh effort exists for it), so agcx uses carbon-high rather than
+# failing. Helium defaults to xhigh (agh/aghx); aghm/aghh select medium/high.
 alias ag='agy --dangerously-skip-permissions'
 alias agx='agy --dangerously-skip-permissions --effort xhigh'
 alias agc='agy --dangerously-skip-permissions --model gemini-4-carbon'
 alias agcx='agy --dangerously-skip-permissions --model gemini-4-carbon-high'
 alias agn='agy --dangerously-skip-permissions --model gemini-4-neon'
 alias agnx='agy --dangerously-skip-permissions --model gemini-4-neon --effort xhigh'
+alias agh='agy --dangerously-skip-permissions --model gemini-helium --effort xhigh'
+alias aghm='agy --dangerously-skip-permissions --model gemini-helium --effort medium'
+alias aghh='agy --dangerously-skip-permissions --model gemini-helium --effort high'
+alias aghx='agy --dangerously-skip-permissions --model gemini-helium --effort xhigh'
 
 # Cursor / Devin agent shortcuts
 alias crsa='cursor agent --trust --yolo --print '

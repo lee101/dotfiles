@@ -251,3 +251,4 @@ export PATH="$HOME/.okc/bin:$PATH"  # okc
 
 # Added by Antigravity CLI installer
 export PATH="/Users/nicole/.local/bin:$PATH"
+alias vienc="$HOME/code/dotfiles/scripts/vienc"

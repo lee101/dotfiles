@@ -27,3 +27,8 @@ bazel-*
 .idea
 Brewfile.lock.json
 *.pclprof
+
+# Encrypted/local secrets (never commit)
+.secrets.enc
+.secretbashrc
+.env.enc

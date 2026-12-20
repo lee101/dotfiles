@@ -265,3 +265,7 @@ fi
 # Added by Antigravity CLI installer
 export PATH="/home/administrator/.local/bin:$PATH"
 export PATH="/Users/nicole/.local/bin:$PATH"
+alias vienc="$HOME/code/dotfiles/scripts/vienc"
+
+# opencode
+export PATH="$HOME/.opencode/bin:$PATH"

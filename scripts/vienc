@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# vienc: seamlessly edit OpenSSL AES-256-CBC + PBKDF2-SHA256 encrypted files
+# (such as .env.enc or ~/.secrets.enc) in vi/vim without leaving plaintext on disk.
+#
+# Usage:
+#   vienc <file.enc>
+#   vienc --from-env <file.enc>   # use ENV_ENC_PASSWORD instead of prompting
+#
+# Format matches cost-tracking / Go / Python / Rust / Mojo .env.enc loaders:
+#   openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -md sha256
+
+set -euo pipefail
+
+PBKDF2_ITER=200000
+FROM_ENV=0
+
+# Prefer Homebrew OpenSSL on macOS (stock /usr/bin/openssl is LibreSSL and lacks -pbkdf2 -iter).
+OPENSSL_BIN=""
+for cand in /opt/homebrew/bin/openssl /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+  if [[ -x "$cand" ]]; then
+    OPENSSL_BIN="$cand"
+    break
+  fi
+done
+OPENSSL_BIN="${OPENSSL_BIN:-$(command -v openssl)}"
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  else
+    shasum -a 256 | awk '{print $1}'
+  fi
+}
+
+if [[ $# -ge 1 && "$1" == "--from-env" ]]; then
+  FROM_ENV=1
+  shift
+fi
+
+if [[ $# -ne 1 ]]; then
+  echo "Usage: vienc [--from-env] <file.enc>" >&2
+  exit 2
+fi
+
+TARGET="$1"
+TARGET_DIR="$(dirname "$TARGET")"
+
+if [[ ! -d "$TARGET_DIR" ]]; then
+  echo "vienc: directory does not exist: $TARGET_DIR" >&2
+  exit 1
+fi
+
+# Always prompt for password unless --from-env or VIENC_PASSWORD (test hook) is explicitly used.
+PW=""
+if [[ -n "${VIENC_PASSWORD:-}" ]]; then
+  PW="$VIENC_PASSWORD"
+elif [[ "$FROM_ENV" -eq 1 && -n "${ENV_ENC_PASSWORD:-}" ]]; then
+  PW="$ENV_ENC_PASSWORD"
+else
+  read -rsp "Password for $TARGET: " PW
+  echo >&2
+  if [[ -z "$PW" ]]; then
+    echo "vienc: empty password aborted" >&2
+    exit 1
+  fi
+  if [[ ! -f "$TARGET" ]]; then
+    read -rsp "Confirm password (new file $TARGET): " PW2
+    echo >&2
+    if [[ "$PW" != "$PW2" ]]; then
+      echo "vienc: passwords do not match" >&2
+      exit 1
+    fi
+    unset PW2
+  fi
+fi
+
+# Create RAM-backed temp file in /dev/shm when available so plaintext never hits disk.
+TMP_DIR="/dev/shm"
+if [[ ! -d "$TMP_DIR" || ! -w "$TMP_DIR" ]]; then
+  TMP_DIR="${TMPDIR:-/tmp}"
+fi
+umask 077
+TMP_PLAIN="$(mktemp "$TMP_DIR/vienc.XXXXXX")"
+TMP_ENC=""
+
+cleanup() {
+  local rc=$?
+  unset PW ENV_ENC_PASS_INTERNAL
+  if [[ -n "${TMP_PLAIN:-}" && -f "$TMP_PLAIN" ]]; then
+    if command -v shred >/dev/null 2>&1; then
+      shred -u -n 1 "$TMP_PLAIN" 2>/dev/null || rm -f "$TMP_PLAIN"
+    elif command -v gshred >/dev/null 2>&1; then
+      gshred -u -n 1 "$TMP_PLAIN" 2>/dev/null || rm -f "$TMP_PLAIN"
+    else
+      rm -f "$TMP_PLAIN"
+    fi
+  fi
+  if [[ -n "${TMP_ENC:-}" && -f "$TMP_ENC" ]]; then
+    rm -f "$TMP_ENC"
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT INT TERM HUP
+
+export ENV_ENC_PASS_INTERNAL="$PW"
+
+if [[ -f "$TARGET" ]]; then
+  if ! "$OPENSSL_BIN" enc -d -aes-256-cbc -pbkdf2 -iter "$PBKDF2_ITER" -md sha256 \
+      -in "$TARGET" -out "$TMP_PLAIN" -pass env:ENV_ENC_PASS_INTERNAL 2>/dev/null; then
+    echo "vienc: decryption failed (wrong password or corrupt file): $TARGET" >&2
+    exit 1
+  fi
+else
+  : > "$TMP_PLAIN"
+fi
+
+HASH_BEFORE="$(sha256_file "$TMP_PLAIN")"
+
+EDITOR_BIN="${VIENC_EDITOR:-${VISUAL:-${EDITOR:-vi}}}"
+EDITOR_BASE="$(basename "${EDITOR_BIN%% *}")"
+
+# Disable swapfile, backup, and viminfo for vi/vim/nvim so secrets never touch disk.
+case "$EDITOR_BASE" in
+  vi|vim|nvim|vim.basic|vim.tiny)
+    "$EDITOR_BIN" -n -c "set nobackup nowritebackup noswapfile viminfo=" "$TMP_PLAIN"
+    ;;
+  *)
+    $EDITOR_BIN "$TMP_PLAIN"
+    ;;
+esac
+
+HASH_AFTER="$(sha256_file "$TMP_PLAIN")"
+
+if [[ -f "$TARGET" && "$HASH_BEFORE" == "$HASH_AFTER" ]]; then
+  echo "vienc: unchanged ($TARGET)" >&2
+  exit 0
+fi
+
+TMP_ENC="$(mktemp "$TARGET_DIR/.vienc.enc.XXXXXX")"
+chmod 600 "$TMP_ENC"
+
+"$OPENSSL_BIN" enc -aes-256-cbc -pbkdf2 -iter "$PBKDF2_ITER" -salt -md sha256 \
+  -in "$TMP_PLAIN" -out "$TMP_ENC" -pass env:ENV_ENC_PASS_INTERNAL
+
+# Verify round-trip decryption in memory before atomically replacing target.
+HASH_VERIFY="$("$OPENSSL_BIN" enc -d -aes-256-cbc -pbkdf2 -iter "$PBKDF2_ITER" -md sha256 \
+  -in "$TMP_ENC" -pass env:ENV_ENC_PASS_INTERNAL | sha256_stdin)"
+
+if [[ "$HASH_VERIFY" != "$HASH_AFTER" ]]; then
+  echo "vienc: ERROR round-trip verification failed — original $TARGET untouched!" >&2
+  exit 1
+fi
+
+mv -f "$TMP_ENC" "$TARGET"
+chmod 600 "$TARGET"
+TMP_ENC=""
+echo "vienc: encrypted & saved $TARGET (verified sha256=${HASH_AFTER:0:12})" >&2
