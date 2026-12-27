@@ -1026,7 +1026,7 @@ _codex_local() {
 # happen before the declarations to keep reloads safe.
 unalias ccx ccxl ccxm ccxh ccxf ccxs ccxsl ccxsm ccxsh ccxt ccxtl ccxtm ccxth \
     cdx cdxd cdxf cdxr cdxw cdxa cdxe cdxs cdxo cdxed \
-    cx cxd cxxh cxxhn cxxhni cxhni cxi cxn cxm cxim cxl cxh \
+    cx cxd cxxh cxxhn cxxhni cxhni nxhni cibni cxi cxn cxm cxim cxl cxh \
     cxs cxsl cxsm cxsh cxsi cxsn cxsni cxni cxll cxlm cxlh cxlxh cxt cxtl cxtm cxth cxtxh cxbuild 2>/dev/null || true
 
 # Upstream gpt-5.6-terra is retired; drop the ccxt* functions earlier reloads left behind.
@@ -1177,6 +1177,15 @@ cxtxh() {
 
 cxni() {
     _codex_local --yolo3 -m gpt-6-astra --auto-next-idea --auto-next-steps "$@"
+}
+
+# Astra 6.3, xhigh, automatic steps and ideas. Both run unsandboxed.
+nxhni() {
+    python3 "$HOME/code/dotfiles/lib/infinity_run.py" nxhni "$@"
+}
+
+cibni() {
+    python3 "$HOME/code/dotfiles/lib/infinity_run.py" cibni "$@"
 }
 
 # Codex build helper. Windows ships a Store stub for python3 that fails to run,

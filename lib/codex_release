@@ -21,21 +21,36 @@ def main():
     os.environ['CODEX_REPO_ROOT'] = str(repo)
     sys.path.insert(0, str(repo / 'scripts'))
     from codex_package.targets import TARGET_SPECS
-    from codex_package.v8 import resolve_codex_v8_cargo_env
+    from codex_package.v8 import cargo_v8_env
 
     rustc_info = subprocess.check_output(['rustc', '--version', '--verbose'], cwd=repo / 'codex-rs', text=True)
     target = next(line.removeprefix('host: ') for line in rustc_info.splitlines() if line.startswith('host: '))
     spec = TARGET_SPECS[target]
     env = os.environ.copy()
-    env.update(resolve_codex_v8_cargo_env(spec))
+    if target == "aarch64-apple-darwin" and not any(env.get(key) for key in ("RUSTY_V8_ARCHIVE","RUSTY_V8_SRC_BINDING_PATH","V8_FROM_SOURCE")):
+        import re
+        pins = (repo / "MODULE.bazel").read_text()
+        cache = Path.home() / ".cargo/rusty_v8_cache/152.2.0" / target
+        files = {"RUSTY_V8_ARCHIVE":cache/f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz",
+                 "RUSTY_V8_SRC_BINDING_PATH":cache/f"src_binding_ptrcomp_sandbox_release_{target}.rs"}
+        if all(path.is_file() and re.search(r'downloaded_file_path = "' + re.escape(path.name) + r'"[,]\s+sha256 = "' + hashlib.sha256(path.read_bytes()).hexdigest() + '"',pins) for path in files.values()):
+            env.update({key:str(path) for key,path in files.items()})
+            env["RUSTY_V8_ARCHIVE_SHA256"] = hashlib.sha256(files["RUSTY_V8_ARCHIVE"].read_bytes()).hexdigest()
+    if not env.get('RUSTY_V8_ARCHIVE') or not env.get("RUSTY_V8_SRC_BINDING_PATH"):
+        env.update(cargo_v8_env(target))
+    if target == 'aarch64-apple-darwin':
+        env.setdefault('CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS','-C target-cpu=native')
+        env.setdefault('CARGO_PROFILE_RELEASE_DEBUG','0')
+        env.setdefault('CARGO_BUILD_JOBS','2')
+        env.setdefault('CARGO_PROFILE_RELEASE_LTO','off')
     target_dir = Path(env.get('CARGO_TARGET_DIR', repo / 'codex-rs/target')).resolve()
     env['CARGO_TARGET_DIR'] = str(target_dir)
-    build = ['cargo', 'build', '--release', '--locked', '-p', 'codex-cli', '-p', 'codex-code-mode-host']
+    build = ['cargo', 'build', '--release', '--target', target, '--locked', '-p', 'codex-cli', '-p', 'codex-code-mode-host', '-p', 'codex-exec-server-cli']
     if spec.is_linux:
         build += ['-p', 'codex-bwrap']
     print('Building optimized Infinity CLI and matching helpers...', flush=True)
     subprocess.run(build, cwd=repo / 'codex-rs', env=env, check=True)
-    binary_dir = target_dir / 'release'
+    binary_dir = target_dir / target / 'release'
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
     dirty_patch = subprocess.check_output(['git', 'diff', 'HEAD', '--binary'], cwd=repo)
     release_id = commit[:12] + '-' + time.strftime('%Y%m%d-%H%M%S')
@@ -45,7 +60,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='.build-', dir=releases) as staging:
         package = Path(staging) / 'package'
         exe = '.exe' if spec.is_windows else ''
-        command = [sys.executable, str(repo / 'scripts/build_codex_package.py'), '--target', target, '--package-dir', str(package), '--entrypoint-bin', str(binary_dir / f'codex{exe}'), '--code-mode-host-bin', str(binary_dir / f'codex-code-mode-host{exe}')]
+        command = [sys.executable, str(repo / 'scripts/build_codex_package.py'), '--target', target, '--package-dir', str(package), '--entrypoint-bin', str(binary_dir / f'codex{exe}'), '--code-mode-host-bin', str(binary_dir / f'codex-code-mode-host{exe}'), '--exec-server-bin', str(binary_dir / f'codex-exec-server{exe}')]
         if spec.is_linux:
             command += ['--bwrap-bin', str(binary_dir / 'bwrap')]
         subprocess.run(command, cwd=repo, env=env, check=True)
@@ -57,7 +72,7 @@ def main():
                     if is_elf:
                         subprocess.run(['strip', '--strip-all', str(path)], check=True)
         catalog = json.loads((repo / 'codex-rs/models-manager/models.json').read_text(encoding='utf-8'))
-        model = next(item for item in catalog['models'] if item['slug'] == 'gpt-6.1-sol')
+        model = next(item for item in catalog['models'] if item['slug'] == 'gpt-6.3-astra')
         (package / 'infinity-concise.md').write_text(model['model_messages']['instructions_template'], encoding='utf-8')
         version = subprocess.check_output([str(package / f'bin/codex{exe}'), '--version'], text=True).strip()
         help_text = subprocess.check_output([str(package / f'bin/codex{exe}'), '--help'], text=True)
@@ -65,6 +80,17 @@ def main():
             if flag not in help_text:
                 raise RuntimeError(f'Infinity flag missing: {flag}')
         manifest = {'commit': commit, 'version': version, 'target': target, 'profile': 'release', 'dirtyPatchSha256': hashlib.sha256(dirty_patch).hexdigest() if dirty_patch else None, 'sha256': {str(path.relative_to(package)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(package.rglob('*')) if path.is_file()}}
+        untracked = subprocess.check_output(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", "codex-rs"],
+            cwd=repo,
+        )
+        manifest["untrackedRustSha256"] = {
+            os.fsdecode(path): hashlib.sha256((repo / os.fsdecode(path)).read_bytes()).hexdigest()
+            for path in untracked.split(b"\0") if path.endswith(b".rs")
+        }
+        manifest["rustc"] = rustc_info.strip()
+        manifest["targetFlags"] = env.get("CARGO_TARGET_" + target.upper().replace("-", "_") + "_RUSTFLAGS", "")
+        manifest["ltoOverride"] = env.get("CARGO_PROFILE_RELEASE_LTO")
         (package / 'infinity-build.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
         release = releases / release_id
         package.rename(release)

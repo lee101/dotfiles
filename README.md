@@ -282,6 +282,31 @@ source ~/.zshrc
 . $PROFILE
 ```
 
+## Autonomous Infinity sessions on macOS
+
+From a trusted project, run `nxhni "task"` to launch Codex Infinity or
+`cibni "task"` to launch the same agent through the Blood CLI. Both shortcuts
+use GPT-6.3 Astra at xhigh, automatic steps and ideas, and `--yolo`, which disables
+sandboxing and approvals. The agent can access files outside the current project.
+Use the ordinary CLI for a sandboxed session. Both shortcuts require Python 3.11+
+and the local Infinity release. The Blood shortcut also requires `~/.local/bin/cib`.
+
+The shortcuts set `CODEX_INFINITY_LOCAL_NEXT=1` to rotate local continuation
+prompts without a separate generation request. Set it to `0` to use generated
+leads. Tool responses default to 1,600 tokens. Use focused reads and expand
+truncated results as needed, or override the limit with
+`-c tool_output_token_limit=4000`. Heartbeats include cumulative cached and
+uncached input and output counts when the session reports them. The
+`turn_tokens` field gives the change since the turn began when a baseline exists.
+
+Run `cibni --monitor-status` for the latest session or `cibni --monitor-watch`
+for a one-minute refresh. Substitute `nxhni` for the direct launcher. Each watch
+stays attached to the log selected at startup. Monitor files in
+`~/.local/state/codex-infinity/runs/` contain timestamps, model checks, session
+identifiers, tool counts and alerts. Normal Codex rollouts are separate.
+Alerts are advisory. Inspect the terminal before interrupting a long test or
+build. The launcher does not restart the agent after manual exit or a safety stop.
+
 ## 🤝 Contributing
 
 1. Fork the repository
