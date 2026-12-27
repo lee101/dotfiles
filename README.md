@@ -290,6 +290,10 @@ use GPT-6.3 Astra at xhigh, automatic steps and ideas, and `--yolo`, which disab
 sandboxing and approvals. The agent can access files outside the current project.
 Use the ordinary CLI for a sandboxed session. Both shortcuts require Python 3.11+
 and the local Infinity release. The Blood shortcut also requires `~/.local/bin/cib`.
+Building Infinity from source uses the checkout’s Bazel V8 build. Install
+Bazelisk first. On Apple Silicon the cached 152.2.0 bindings report zero
+inline typed-array bytes, which disagrees with the native archive.
+The release helper rejects that combination before building the CLI.
 
 The shortcuts set `CODEX_INFINITY_LOCAL_NEXT=1` to rotate local continuation
 prompts without a separate generation request. Set it to `0` to use generated

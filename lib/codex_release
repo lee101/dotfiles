@@ -27,17 +27,15 @@ def main():
     target = next(line.removeprefix('host: ') for line in rustc_info.splitlines() if line.startswith('host: '))
     spec = TARGET_SPECS[target]
     env = os.environ.copy()
-    if target == "aarch64-apple-darwin" and not any(env.get(key) for key in ("RUSTY_V8_ARCHIVE","RUSTY_V8_SRC_BINDING_PATH","V8_FROM_SOURCE")):
-        import re
-        pins = (repo / "MODULE.bazel").read_text()
-        cache = Path.home() / ".cargo/rusty_v8_cache/152.2.0" / target
-        files = {"RUSTY_V8_ARCHIVE":cache/f"librusty_v8_ptrcomp_sandbox_release_{target}.a.gz",
-                 "RUSTY_V8_SRC_BINDING_PATH":cache/f"src_binding_ptrcomp_sandbox_release_{target}.rs"}
-        if all(path.is_file() and re.search(r'downloaded_file_path = "' + re.escape(path.name) + r'"[,]\s+sha256 = "' + hashlib.sha256(path.read_bytes()).hexdigest() + '"',pins) for path in files.values()):
-            env.update({key:str(path) for key,path in files.items()})
-            env["RUSTY_V8_ARCHIVE_SHA256"] = hashlib.sha256(files["RUSTY_V8_ARCHIVE"].read_bytes()).hexdigest()
-    if not env.get('RUSTY_V8_ARCHIVE') or not env.get("RUSTY_V8_SRC_BINDING_PATH"):
-        env.update(cargo_v8_env(target))
+    # Use the repository's native V8 build. The published macOS 152.2.0
+    # pair passes checksum validation but disagrees about inline typed arrays.
+    env.update(cargo_v8_env(target))
+    if target == 'aarch64-apple-darwin' and env.get('RUSTY_V8_SRC_BINDING_PATH'):
+        binding = Path(env['RUSTY_V8_SRC_BINDING_PATH'])
+        archive = Path(env['RUSTY_V8_ARCHIVE'])
+        if (hashlib.sha256(binding.read_bytes()).hexdigest() == 'b9d5652ebca515eb2bf4c2ee4a6551b2567117b5aa720f430d2032616dd7e3b5'
+                and hashlib.sha256(archive.read_bytes()).hexdigest() == 'feab9ae0384bebaa99c1d000654462c9d42123d587185c7876aaeef7d76ff749'):
+            raise RuntimeError('Incompatible Apple Silicon V8 binding. Unset both RUSTY_V8 overrides to build the native pair with Bazel.')
     if target == 'aarch64-apple-darwin':
         env.setdefault('CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS','-C target-cpu=native')
         env.setdefault('CARGO_PROFILE_RELEASE_DEBUG','0')
